@@ -2,17 +2,23 @@
 
 A .NET Core 8.0 application that downloads websites with all their resources (images, CSS, JavaScript, fonts, videos, audio, etc.) using a headless browser to handle JavaScript-rendered content.
 
+This project was vibe coded using Claude. There might be errors. For internal user only.
+
 ## Features
 
 - Downloads HTML pages with JavaScript-rendered content using Playwright
 - Downloads all same-domain resources (images, CSS, JS, fonts, videos, audio, PDFs, etc.)
+- Advanced image handling with srcset attributes
+- Recursive CSS processing to download referenced resources (fonts, images, etc.)
+- Extracts resources from inline styles with `url()` references
 - Rewrites URLs in HTML and CSS files to use relative paths for offline viewing
 - Respects page structure when saving files
 - Handles query strings in URLs
-- Supports custom HTTP headers
+- Supports custom HTTP headers and cookies
 - Processes multiple URLs in a single run
 - Interactive mode when parameters are not provided
 - Continues downloading other URLs if one fails
+- 5-minute timeout for large resource downloads
 
 ## Installation
 
@@ -26,7 +32,7 @@ A .NET Core 8.0 application that downloads websites with all their resources (im
 ### Command-Line Mode
 
 ```bash
-dotnet run --project src/SiteDownloader.ConsoleApp -- --url <url> --output <folder> [--header <key>:<value>] [--no-headers]
+dotnet run --project src/SiteDownloader.ConsoleApp -- --url <url> --output <folder> [--header <key>:<value>] [--cookie <key>:<value>] [--no-headers] [--no-cookies]
 ```
 
 ### Parameters
@@ -34,7 +40,9 @@ dotnet run --project src/SiteDownloader.ConsoleApp -- --url <url> --output <fold
 - `--url` or `-u`: URL(s) to download. Can be specified multiple times for multiple URLs
 - `--output` or `-o`: Output folder where downloaded content will be saved
 - `--header` or `-h`: HTTP header in format 'Key:Value'. Can be specified multiple times
+- `--cookie` or `-c`: Cookie in format 'Key:Value'. Can be specified multiple times
 - `--no-headers`: Skip prompting for headers interactively
+- `--no-cookies`: Skip prompting for cookies interactively
 
 ### Interactive Mode
 
@@ -48,16 +56,19 @@ You'll be asked to enter:
 1. URL(s) to download (one per line, empty line to finish)
 2. Output folder
 3. HTTP headers (optional, one per line, empty line to finish) - unless `--no-headers` is used
+4. Cookies (optional, one per line, empty line to finish) - unless `--no-cookies` is used
 
 ### Examples
 
-#### Download a single page with headers
+#### Download a single page with headers and cookies
 ```bash
 dotnet run --project src/SiteDownloader.ConsoleApp -- \
   --url https://example.com/page \
   --output ./downloads \
   --header "Authorization:Bearer token123" \
-  --header "User-Agent:CustomBot/1.0"
+  --header "User-Agent:CustomBot/1.0" \
+  --cookie "sessionId:abc123" \
+  --cookie "theme:dark"
 ```
 
 #### Download multiple pages
@@ -68,20 +79,27 @@ dotnet run --project src/SiteDownloader.ConsoleApp -- \
   --output ./downloads
 ```
 
-#### Interactive mode without headers prompt
+#### Interactive mode without headers and cookies prompts
 ```bash
-dotnet run --project src/SiteDownloader.ConsoleApp -- --no-headers
+dotnet run --project src/SiteDownloader.ConsoleApp -- --no-headers --no-cookies
 ```
 
 ## How It Works
 
-1. Opens the URL in a headless Chromium browser using Playwright
+1. Opens the URL in a headless Chromium browser using Playwright with custom headers and cookies
 2. Waits up to 10 seconds for the page to load and network to be idle
 3. Extracts HTML content after JavaScript execution
-4. Identifies all same-domain resources (images, CSS, JS, fonts, videos, etc.)
-5. Downloads each resource once (deduplication)
-6. Processes CSS files to download referenced resources (fonts, images)
-7. Rewrites URLs in HTML and CSS to use relative paths
+4. Identifies all same-domain resources from multiple sources:
+   - Images from `<img>` tags (including `srcset` attributes)
+   - Stylesheets from `<link>` tags
+   - Icons and favicons
+   - JavaScript files from `<script>` tags
+   - Media from `<video>`, `<audio>`, and `<source>` tags
+   - Embedded content from `<embed>` and `<object>` tags
+   - Resources referenced in inline `style` attributes
+5. Downloads each resource once with 5-minute timeout (deduplication)
+6. Recursively processes CSS files to download referenced resources (fonts, images via `url()`)
+7. Rewrites URLs in HTML and CSS to use relative paths for offline viewing
 8. Saves files respecting the original URL structure
 
 ## File Naming Convention
@@ -103,15 +121,15 @@ Entry point of the system with command-line argument parsing and interactive pro
 Core logic containing:
 
 #### Entities
-- `DownloadRequest`: Immutable request data with URL, output folder, and headers
-- `DownloadResult`: Result of a download operation
-- `ResourceInfo`: Information about downloaded resources
+- `DownloadRequest`: Immutable request data with URL, output folder, headers, and cookies
+- `DownloadResult`: Result of a download operation with success status and error details
+- `ResourceInfo`: Information about downloaded resources with URL and file path mappings
 
 #### Services
-- `FilePathResolver`: Converts URLs to local file paths
-- `UrlRewriter`: Rewrites URLs in HTML and CSS to use relative paths
-- `ResourceDownloader`: Downloads resources via HTTP
-- `SiteDownloaderService`: Main orchestrator using Playwright
+- `FilePathResolver`: Converts URLs to local file paths, handles query strings
+- `UrlRewriter`: Rewrites URLs in HTML and CSS to use relative paths, handles srcset and inline styles
+- `ResourceDownloader`: Downloads resources via HTTP with custom headers and cookies
+- `SiteDownloaderService`: Main orchestrator using Playwright for JavaScript rendering
 
 ## Requirements
 
@@ -122,9 +140,11 @@ Core logic containing:
 ## Error Handling
 
 - Failed resource downloads are logged but don't stop the process
-- Failed page downloads are reported in the summary
-- Invalid headers are logged as warnings
-- Authentication is handled via custom headers (user must provide auth tokens)
+- Failed page downloads are reported in the summary with detailed error messages
+- Invalid headers and cookies are logged as warnings
+- Stack traces included for debugging
+- Authentication is handled via custom headers and cookies (user must provide auth tokens/session data)
+- Each URL processed independently - failures don't affect other URLs in batch
 
 ## Limitations
 
